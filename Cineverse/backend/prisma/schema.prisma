@@ -1,0 +1,114 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum SeatStatus {
+  AVAILABLE
+  LOCKED
+  BOOKED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+}
+
+model User {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  phone        String?
+  passwordHash String
+  role         UserRole  @default(USER)
+  bookings     Booking[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model Event {
+  id          String   @id @default(uuid())
+  title       String
+  description String
+  category    String   // e.g., "Movie", "Concert", "Comedy"
+  venue       String
+  city        String
+  posterUrl   String?
+  shows       Show[]
+  createdAt   DateTime @default(now())
+}
+
+model Show {
+  id         String    @id @default(uuid())
+  eventId    String
+  event      Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  screenName String    // e.g., "IMAX Laser Screen 1"
+  startTime  DateTime
+  seats      Seat[]
+  bookings   Booking[]
+  createdAt  DateTime  @default(now())
+
+  @@index([eventId, startTime])
+}
+
+model Seat {
+  id           String        @id @default(uuid())
+  showId       String
+  show         Show          @relation(fields: [showId], references: [id], onDelete: Cascade)
+  rowLabel     String        // e.g., "A", "B"
+  seatNumber   Int           // e.g., 1, 2, 3
+  tier         String        // e.g., "VIP", "EXECUTIVE", "STANDARD"
+  price        Int           // Stored in paise (e.g., 45000 = ₹450)
+  status       SeatStatus    @default(AVAILABLE)
+  bookingItems BookingItem[]
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([showId, rowLabel, seatNumber])
+  @@index([showId, status])
+}
+
+model Booking {
+  id                String        @id @default(uuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id])
+  showId            String
+  show              Show          @relation(fields: [showId], references: [id])
+  totalAmount       Int           // Total in paise
+  status            BookingStatus @default(PENDING)
+  razorpayOrderId   String?       @unique
+  razorpayPaymentId String?       @unique
+  expiresAt         DateTime
+  items             BookingItem[]
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([userId, status])
+  @@index([status, expiresAt])
+}
+
+model BookingItem {
+  id        String  @id @default(uuid())
+  bookingId String
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  seatId    String
+  seat      Seat    @relation(fields: [seatId], references: [id])
+  price     Int     // Snapshot of seat price at booking time
+}
+
+model ProcessedWebhookEvent {
+  id          String   @id @default(uuid())
+  eventId     String   @unique // x-razorpay-event-id header
+  eventType   String
+  processedAt DateTime @default(now())
+}
