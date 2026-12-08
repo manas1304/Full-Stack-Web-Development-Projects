@@ -12,6 +12,10 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().min(1),
   RAZORPAY_KEY_SECRET: z.string().min(1),
   RAZORPAY_WEBHOOK_SECRET: z.string().min(1),
+  JWT_REFRESH_SECRET: z
+  .string()
+  .min(16)
+  .default('cineverse_refresh_secret_key_change_in_prod_2026'),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -1,42 +1,45 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { env } from '../config/env.js';
-import { AppError } from '../utils/AppError.js';
+import { env } from '../config/env';
+import { AppError } from '../utils/AppError';
 
-interface JwtPayload {
+interface DecodedAccessToken {
   sub: string;
   role: string;
+  type?: string;
 }
 
-declare global {
-  namespace Express {
-    interface Request {
-      user?: {
-        id: string;
-        role: string;
-      };
-    }
-  }
-}
-
-export const authenticate = (req: Request, _res: Response, next: NextFunction): void => {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Authentication token is missing.');
-  }
-
-  const token = authHeader.split(' ')[1];
-
+export function authenticate(req: Request, _res: Response, next: NextFunction) {
   try {
-    const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
+    const cookieToken = req.cookies?.cineverse_access_token as string | undefined;
+    const authHeader = req.headers.authorization;
+    const bearerToken =
+      authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
+
+    const token = cookieToken || bearerToken;
+
+    if (!token) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const decoded = jwt.verify(token, env.JWT_SECRET, {
+      algorithms: ['HS256'],
+    }) as DecodedAccessToken;
+
+    if (decoded.type && decoded.type !== 'access') {
+      throw new AppError(401, 'INVALID_TOKEN_TYPE', 'Access token required.');
+    }
+
     req.user = {
       id: decoded.sub,
       role: decoded.role,
     };
-    next();
-  } catch {
-    throw new AppError(401, 'INVALID_TOKEN', 'Session expired or invalid token. Please log in again.');
-  }
-};
 
+    next();
+  } catch (err) {
+    if (err instanceof AppError) {
+      return next(err);
+    }
+    next(new AppError(401, 'TOKEN_EXPIRED', 'Session expired or invalid.'));
+  }
+}

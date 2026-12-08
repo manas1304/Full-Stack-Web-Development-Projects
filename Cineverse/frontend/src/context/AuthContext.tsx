@@ -25,7 +25,7 @@ interface AuthContextValue {
     phone?: string;
     password: string;
   }) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -35,29 +35,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authPrompt, setAuthPrompt] = useState<string | null>(null);
+
   const onSuccessCallbackRef = useRef<(() => void) | null>(null);
 
+  // Hydrate session via HttpOnly cookies (auto-refreshes if 15m access cookie expired)
   useEffect(() => {
-    const token = localStorage.getItem('cineverse_token');
-    if (!token) {
-      setIsLoading(false);
-      return;
-    }
-
     apiFetch<{ user: User }>('/auth/me')
       .then((data) => setUser(data.user))
       .catch(() => {
-        localStorage.removeItem('cineverse_token');
         setUser(null);
       })
       .finally(() => setIsLoading(false));
   }, []);
 
-  const openAuthModal = useCallback((prompt?: string, onAuthenticated?: () => void) => {
-    setAuthPrompt(prompt || null);
-    onSuccessCallbackRef.current = onAuthenticated || null;
-    setIsAuthModalOpen(true);
-  }, []);
+  const openAuthModal = useCallback(
+    (prompt?: string, onAuthenticated?: () => void) => {
+      setAuthPrompt(prompt || null);
+      onSuccessCallbackRef.current = onAuthenticated || null;
+      setIsAuthModalOpen(true);
+    },
+    []
+  );
 
   const closeAuthModal = useCallback(() => {
     setIsAuthModalOpen(false);
@@ -65,8 +63,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     onSuccessCallbackRef.current = null;
   }, []);
 
-  const handleAuthSuccess = (loggedInUser: User, token: string) => {
-    localStorage.setItem('cineverse_token', token);
+  const handleAuthSuccess = useCallback((loggedInUser: User) => {
     setUser(loggedInUser);
     setIsAuthModalOpen(false);
     setAuthPrompt(null);
@@ -76,14 +73,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (callback) {
       callback();
     }
-  };
+  }, []);
 
   const login = async (email: string, password: string) => {
-    const data = await apiFetch<{ user: User; token: string }>('/auth/login', {
+    const data = await apiFetch<{ user: User }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
-    handleAuthSuccess(data.user, data.token);
+    handleAuthSuccess(data.user);
   };
 
   const signup = async (payload: {
@@ -92,15 +89,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     phone?: string;
     password: string;
   }) => {
-    const data = await apiFetch<{ user: User; token: string }>('/auth/signup', {
+    const data = await apiFetch<{ user: User }>('/auth/signup', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    handleAuthSuccess(data.user, data.token);
+    handleAuthSuccess(data.user);
   };
 
-  const logout = () => {
-    localStorage.removeItem('cineverse_token');
+  const logout = async () => {
+    await apiFetch('/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
   };
 
@@ -126,7 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) {
-    throw new Error('useAuth must be used inside AuthProvider');
+    throw new Error('useAuth must be used within an AuthProvider');
   }
   return ctx;
 }
