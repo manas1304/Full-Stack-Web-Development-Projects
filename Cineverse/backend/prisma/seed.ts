@@ -53,7 +53,7 @@ async function main() {
       posterUrl: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=800&q=80',
       shows: [
         { screenName: 'IMAX Laser Audi 1', startTime: new Date(tomorrow.setHours(19, 30, 0, 0)) },
-        { screenName: 'IMAX Laser Audi 1', startTime: new Date(dayAfter.setHours(22, 15, 0, 0)) },
+        { screenName: 'IMAX Laser Audi 1', startTime: new Date('2027-01-10T22:15:00') },
       ],
     },
     {
