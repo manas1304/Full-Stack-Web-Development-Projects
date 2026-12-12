@@ -34,6 +34,7 @@ const startServer = async () => {
     process.on('SIGINT', () => gracefulShutdown('SIGINT'));
     process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
   } catch (error) {
+    console.error('EXACT STARTUP ERROR:', error);
     logger.fatal({ error }, 'Failed to start Cineverse API server');
     process.exit(1);
   }

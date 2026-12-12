@@ -1,8 +1,14 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState, useCallback, useMemo, Suspense } from 'react';
-import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import React, {
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+  Suspense,
+} from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Clock,
@@ -15,10 +21,10 @@ import {
   XCircle,
   CreditCard,
   RefreshCw,
-} from 'lucide-react';
-import { apiFetch, ApiError, formatINR } from '@/lib/api';
-import { useAuth } from '@/context/AuthContext';
-import type { ShowSeatMapData, SeatItem, Booking } from '@/types/cineverse';
+} from "lucide-react";
+import { apiFetch, ApiError, formatINR } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import type { ShowSeatMapData, SeatItem, Booking } from "@/types/cineverse";
 
 const MAX_SEATS_PER_BOOKING = 6;
 
@@ -44,24 +50,30 @@ function ShowSeatMapContent() {
       if (!showId) return;
       if (!silent) setLoading(true);
       try {
-        const data = await apiFetch<ShowSeatMapData>(`/events/shows/${showId}/seats`);
+        const data = await apiFetch<ShowSeatMapData>(
+          `/events/shows/${showId}/seats`,
+        );
         setSeatMap(data);
 
         setSelectedSeatIds((prev) =>
           prev.filter((id) => {
             const seat = data.seats.find((s) => s.id === id);
-            return seat && seat.status === 'AVAILABLE';
-          })
+            return seat && seat.status === "AVAILABLE";
+          }),
         );
       } catch (err) {
         if (!silent) {
-          setError(err instanceof ApiError ? err.message : 'Failed to load auditorium seat map.');
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : "Failed to load auditorium seat map.",
+          );
         }
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [showId]
+    [showId],
   );
 
   const syncActiveHold = useCallback(async () => {
@@ -72,12 +84,14 @@ function ShowSeatMapContent() {
     }
 
     try {
-      const data = await apiFetch<{ bookings: Booking[] }>('/bookings/my-bookings');
+      const data = await apiFetch<{ bookings: Booking[] }>(
+        "/bookings/my-bookings",
+      );
       const pendingForShow = data.bookings.find(
         (b) =>
           b.showId === showId &&
-          b.status === 'PENDING' &&
-          new Date(b.expiresAt).getTime() > Date.now()
+          b.status === "PENDING" &&
+          new Date(b.expiresAt).getTime() > Date.now(),
       );
       setActiveBooking(pendingForShow || null);
     } catch {
@@ -109,13 +123,17 @@ function ShowSeatMapContent() {
     const updateTimer = () => {
       const remaining = Math.max(
         0,
-        Math.floor((new Date(activeBooking.expiresAt).getTime() - Date.now()) / 1000)
+        Math.floor(
+          (new Date(activeBooking.expiresAt).getTime() - Date.now()) / 1000,
+        ),
       );
       setSecondsLeft(remaining);
 
       if (remaining === 0) {
         setActiveBooking(null);
-        setError('Your 10-minute seat hold expired and seats were released back to the pool.');
+        setError(
+          "Your 10-minute seat hold expired and seats were released back to the pool.",
+        );
         fetchSeatMap(true);
       }
     };
@@ -127,11 +145,18 @@ function ShowSeatMapContent() {
 
   const groupedRows = useMemo(() => {
     if (!seatMap) return [];
-    const map = new Map<string, { tier: string; price: number; seats: SeatItem[] }>();
+    const map = new Map<
+      string,
+      { tier: string; price: number; seats: SeatItem[] }
+    >();
 
     for (const seat of seatMap.seats) {
       if (!map.has(seat.rowLabel)) {
-        map.set(seat.rowLabel, { tier: seat.tier, price: seat.price, seats: [] });
+        map.set(seat.rowLabel, {
+          tier: seat.tier,
+          price: seat.price,
+          seats: [],
+        });
       }
       map.get(seat.rowLabel)!.seats.push(seat);
     }
@@ -144,7 +169,7 @@ function ShowSeatMapContent() {
 
   const toggleSeatSelection = (seat: SeatItem) => {
     if (activeBooking) return;
-    if (seat.status !== 'AVAILABLE') return;
+    if (seat.status !== "AVAILABLE") return;
 
     setError(null);
     setSelectedSeatIds((prev) => {
@@ -152,7 +177,9 @@ function ShowSeatMapContent() {
         return prev.filter((id) => id !== seat.id);
       }
       if (prev.length >= MAX_SEATS_PER_BOOKING) {
-        setError(`You can select a maximum of ${MAX_SEATS_PER_BOOKING} seats per booking.`);
+        setError(
+          `You can select a maximum of ${MAX_SEATS_PER_BOOKING} seats per booking.`,
+        );
         return prev;
       }
       return [...prev, seat.id];
@@ -165,8 +192,8 @@ function ShowSeatMapContent() {
     setError(null);
 
     try {
-      const data = await apiFetch<{ booking: Booking }>('/bookings/lock', {
-        method: 'POST',
+      const data = await apiFetch<{ booking: Booking }>("/bookings/lock", {
+        method: "POST",
         body: JSON.stringify({
           showId,
           seatIds: selectedSeatIds,
@@ -180,7 +207,7 @@ function ShowSeatMapContent() {
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError('Failed to lock selected seats. Please try again.');
+        setError("Failed to lock selected seats. Please try again.");
       }
       await fetchSeatMap(true);
     } finally {
@@ -190,9 +217,12 @@ function ShowSeatMapContent() {
 
   const handleLockClick = () => {
     if (!user) {
-      openAuthModal('Sign in to lock your selected seats for 10 minutes', () => {
-        executeLockSeats();
-      });
+      openAuthModal(
+        "Sign in to lock your selected seats for 10 minutes",
+        () => {
+          executeLockSeats();
+        },
+      );
       return;
     }
     executeLockSeats();
@@ -205,96 +235,122 @@ function ShowSeatMapContent() {
 
     try {
       await apiFetch(`/bookings/${activeBooking.id}/cancel`, {
-        method: 'POST',
+        method: "POST",
       });
       setActiveBooking(null);
       setSecondsLeft(null);
       await fetchSeatMap(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to release seat hold.');
+      setError(
+        err instanceof ApiError ? err.message : "Unable to release seat hold.",
+      );
     } finally {
       setCancelling(false);
     }
   };
 
+  // Helper inside frontend/src/app/shows/[showId]/page.tsx (or src/lib/razorpay.ts)
+  function loadRazorpayCheckout(): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (typeof window !== "undefined" && (window as any).Razorpay) {
+        return resolve(true);
+      }
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  }
+
   const handlePayment = async () => {
-    if (!activeBooking) return;
+    if (!activeBooking || paying) return;
     setPaying(true);
-    setError(null);
 
     try {
-      const order = await apiFetch<{
-        orderId: string;
-        amount: number;
-        currency: string;
-        keyId: string;
-        bookingId: string;
-      }>('/payments/create-order', {
-        method: 'POST',
+      // 1. Load Razorpay Checkout SDK script
+      const sdkLoaded = await loadRazorpayCheckout();
+      if (!sdkLoaded) {
+        throw new Error(
+          "Failed to load Razorpay Checkout SDK. Check your internet connection.",
+        );
+      }
+
+      // 2. Ask backend to create a real Razorpay Order
+      const orderRes = await apiFetch<{
+        success: boolean;
+        data: {
+          keyId: string;
+          razorpayOrderId: string;
+          amountPaise: number;
+          currency: string;
+          bookingId: string;
+        };
+      }>("/payments/create-order", {
+        method: "POST",
         body: JSON.stringify({ bookingId: activeBooking.id }),
       });
 
-      if (order.keyId === 'rzp_test_placeholder') {
-        await apiFetch('/payments/verify', {
-          method: 'POST',
-          body: JSON.stringify({
-            bookingId: activeBooking.id,
-            razorpay_order_id: order.orderId,
-            razorpay_payment_id: `pay_test_${Date.now()}`,
-            razorpay_signature: 'test_bypass_signature',
-          }),
-        });
+      const orderData = (orderRes as any).data ?? orderRes;
+      const { keyId, razorpayOrderId, amountPaise, currency, bookingId } =
+        orderData;
 
-        router.push(`/bookings?confirmed=${activeBooking.id}`);
-        return;
-      }
-
-      const scriptLoaded = await new Promise<boolean>((resolve) => {
-        if ((window as any).Razorpay) return resolve(true);
-        const script = document.createElement('script');
-        script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-        script.onload = () => resolve(true);
-        script.onerror = () => resolve(false);
-        document.body.appendChild(script);
-      });
-
-      if (!scriptLoaded) {
-        throw new Error('Failed to load Razorpay Checkout SDK.');
-      }
-
-      const rzp = new (window as any).Razorpay({
-        key: order.keyId,
-        amount: order.amount,
-        currency: order.currency,
-        name: 'Cineverse',
-        description: seatMap?.show.event.title || 'Ticket Booking',
-        order_id: order.orderId,
+      // 3. Open the Razorpay Test Payment Popup (shows Success / Failure test screen)
+      const options = {
+        key: keyId,
+        amount: amountPaise,
+        currency,
+        name: "Cineverse",
+        description: `Ticket Booking #${bookingId.slice(0, 8).toUpperCase()}`,
+        order_id: razorpayOrderId,
+        prefill: {
+          name: user?.name || "",
+          email: user?.email || "",
+        },
+        theme: {
+          color: "#4F46E5",
+        },
         handler: async (response: {
           razorpay_order_id: string;
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) => {
-          await apiFetch('/payments/verify', {
-            method: 'POST',
-            body: JSON.stringify({
-              bookingId: activeBooking.id,
-              ...response,
-            }),
-          });
-          router.push(`/bookings?confirmed=${activeBooking.id}`);
-        },
-        prefill: {
-          name: user?.name,
-          email: user?.email,
-          contact: user?.phone || '',
-        },
-        theme: { color: '#4f46e5' },
-      });
+          try {
+            await apiFetch("/payments/verify", {
+              method: "POST",
+              body: JSON.stringify({
+                bookingId,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              }),
+            });
 
+            router.push(`/bookings?confirmed=${bookingId}`);
+          } catch (verifyErr: any) {
+            alert(verifyErr?.message || "Payment verification failed.");
+            setPaying(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            // User closed the Razorpay modal without paying -> keep seat hold active
+            setPaying(false);
+          },
+        },
+      };
+
+      const rzp = new (window as any).Razorpay(options);
+      rzp.on("payment.failed", (failureRes: any) => {
+        alert(
+          failureRes?.error?.description ||
+            "Payment failed. Your seats are still held—try again.",
+        );
+        setPaying(false);
+      });
       rzp.open();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Payment initialization failed.');
-    } finally {
+    } catch (err: any) {
+      alert(err?.message || "Unable to start payment.");
       setPaying(false);
     }
   };
@@ -303,7 +359,9 @@ function ShowSeatMapContent() {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 text-slate-600">
         <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
-        <p className="text-sm font-medium">Loading real-time auditorium map...</p>
+        <p className="text-sm font-medium">
+          Loading real-time auditorium map...
+        </p>
       </div>
     );
   }
@@ -311,7 +369,7 @@ function ShowSeatMapContent() {
   if (!seatMap) {
     return (
       <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-800">
-        <p className="mb-4 text-sm font-medium">{error || 'Show not found.'}</p>
+        <p className="mb-4 text-sm font-medium">{error || "Show not found."}</p>
         <Link
           href="/"
           className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white"
@@ -322,14 +380,16 @@ function ShowSeatMapContent() {
     );
   }
 
-  const selectedSeats = seatMap.seats.filter((s) => selectedSeatIds.includes(s.id));
+  const selectedSeats = seatMap.seats.filter((s) =>
+    selectedSeatIds.includes(s.id),
+  );
   const selectedTotalPaise = selectedSeats.reduce((sum, s) => sum + s.price, 0);
 
   const formattedCountdown =
     secondsLeft !== null
-      ? `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(
-          secondsLeft % 60
-        ).padStart(2, '0')}`
+      ? `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(
+          secondsLeft % 60,
+        ).padStart(2, "0")}`
       : null;
 
   const showDate = new Date(seatMap.show.startTime);
@@ -356,15 +416,15 @@ function ShowSeatMapContent() {
             </span>
             <span className="flex items-center gap-1">
               <Clock className="h-3.5 w-3.5 text-emerald-600" />
-              {showDate.toLocaleDateString('en-IN', {
-                weekday: 'short',
-                day: 'numeric',
-                month: 'short',
-              })}{' '}
-              at{' '}
-              {showDate.toLocaleTimeString('en-IN', {
-                hour: '2-digit',
-                minute: '2-digit',
+              {showDate.toLocaleDateString("en-IN", {
+                weekday: "short",
+                day: "numeric",
+                month: "short",
+              })}{" "}
+              at{" "}
+              {showDate.toLocaleTimeString("en-IN", {
+                hour: "2-digit",
+                minute: "2-digit",
               })}
             </span>
             <span className="rounded-md border border-slate-200 bg-slate-100 px-2.5 py-0.5 font-bold text-slate-800">
@@ -447,26 +507,29 @@ function ShowSeatMapContent() {
 
                       <div className="flex items-center gap-1.5">
                         {row.seats.map((seat, seatIdx) => {
-                          const isSelectedLocally = selectedSeatIds.includes(seat.id);
-                          const isLockedByMe = seat.status === 'SELECTED_BY_ME';
-                          const isLockedByOther = seat.status === 'LOCKED_BY_OTHER';
-                          const isBooked = seat.status === 'BOOKED';
+                          const isSelectedLocally = selectedSeatIds.includes(
+                            seat.id,
+                          );
+                          const isLockedByMe = seat.status === "SELECTED_BY_ME";
+                          const isLockedByOther =
+                            seat.status === "LOCKED_BY_OTHER";
+                          const isBooked = seat.status === "BOOKED";
 
                           let buttonStyle =
-                            'border-emerald-600 bg-emerald-50 text-emerald-950 hover:bg-emerald-600 hover:text-white';
+                            "border-emerald-600 bg-emerald-50 text-emerald-950 hover:bg-emerald-600 hover:text-white";
 
                           if (isSelectedLocally) {
                             buttonStyle =
-                              'border-indigo-700 bg-indigo-600 text-white shadow-sm scale-105';
+                              "border-indigo-700 bg-indigo-600 text-white shadow-sm scale-105";
                           } else if (isLockedByMe) {
                             buttonStyle =
-                              'border-amber-600 bg-amber-100 text-amber-950 ring-2 ring-amber-400';
+                              "border-amber-600 bg-amber-100 text-amber-950 ring-2 ring-amber-400";
                           } else if (isLockedByOther) {
                             buttonStyle =
-                              'border-amber-400 bg-amber-50 text-amber-800 cursor-not-allowed';
+                              "border-amber-400 bg-amber-50 text-amber-800 cursor-not-allowed";
                           } else if (isBooked) {
                             buttonStyle =
-                              'border-slate-300 bg-slate-200 text-slate-500 cursor-not-allowed';
+                              "border-slate-300 bg-slate-200 text-slate-500 cursor-not-allowed";
                           }
 
                           return (
@@ -475,7 +538,10 @@ function ShowSeatMapContent() {
 
                               <button
                                 type="button"
-                                disabled={seat.status !== 'AVAILABLE' || Boolean(activeBooking)}
+                                disabled={
+                                  seat.status !== "AVAILABLE" ||
+                                  Boolean(activeBooking)
+                                }
                                 onClick={() => toggleSeatSelection(seat)}
                                 title={`${seat.label} (${seat.tier}) - ${formatINR(seat.price)} [${seat.status}]`}
                                 className={`flex h-8 w-8 items-center justify-center rounded-lg border-2 text-xs font-bold transition ${buttonStyle}`}
@@ -534,7 +600,9 @@ function ShowSeatMapContent() {
               </div>
 
               <div className="flex items-center justify-between border-t border-slate-200 pt-4">
-                <span className="text-sm font-semibold text-slate-600">Total Payable</span>
+                <span className="text-sm font-semibold text-slate-600">
+                  Total Payable
+                </span>
                 <span className="text-xl font-extrabold text-slate-900">
                   {formatINR(activeBooking.totalAmount)}
                 </span>
@@ -571,10 +639,12 @@ function ShowSeatMapContent() {
           ) : (
             <>
               <div className="space-y-1">
-                <h2 className="text-base font-extrabold text-slate-900">Booking Summary</h2>
+                <h2 className="text-base font-extrabold text-slate-900">
+                  Booking Summary
+                </h2>
                 <p className="text-xs leading-relaxed text-slate-600">
-                  Select up to {MAX_SEATS_PER_BOOKING} available seats to place an atomic 10-minute
-                  hold.
+                  Select up to {MAX_SEATS_PER_BOOKING} available seats to place
+                  an atomic 10-minute hold.
                 </p>
               </div>
 
@@ -597,8 +667,8 @@ function ShowSeatMapContent() {
 
                   <div className="flex items-center justify-between border-t border-slate-200 pt-3">
                     <span className="text-sm font-semibold text-slate-600">
-                      Subtotal ({selectedSeats.length}{' '}
-                      {selectedSeats.length === 1 ? 'seat' : 'seats'})
+                      Subtotal ({selectedSeats.length}{" "}
+                      {selectedSeats.length === 1 ? "seat" : "seats"})
                     </span>
                     <span className="text-xl font-extrabold text-slate-900">
                       {formatINR(selectedTotalPaise)}
@@ -612,8 +682,8 @@ function ShowSeatMapContent() {
                 disabled={selectedSeats.length === 0 || locking}
                 className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition ${
                   selectedSeats.length > 0
-                    ? 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'
-                    : 'cursor-not-allowed border border-slate-300 bg-slate-200 text-slate-600'
+                    ? "bg-indigo-600 text-white shadow-sm hover:bg-indigo-700"
+                    : "cursor-not-allowed border border-slate-300 bg-slate-200 text-slate-600"
                 }`}
               >
                 {locking ? (
@@ -623,9 +693,9 @@ function ShowSeatMapContent() {
                 )}
                 {selectedSeats.length > 0
                   ? `Lock ${selectedSeats.length} ${
-                      selectedSeats.length === 1 ? 'Seat' : 'Seats'
+                      selectedSeats.length === 1 ? "Seat" : "Seats"
                     } (10 Min Hold)`
-                  : 'Select Seats to Continue'}
+                  : "Select Seats to Continue"}
               </button>
             </>
           )}
@@ -635,5 +705,10 @@ function ShowSeatMapContent() {
   );
 }
 
-
-export default function ShowSeatMapPage() { return <Suspense fallback={null}><ShowSeatMapContent/></Suspense>; }
+export default function ShowSeatMapPage() {
+  return (
+    <Suspense fallback={null}>
+      <ShowSeatMapContent />
+    </Suspense>
+  );
+}

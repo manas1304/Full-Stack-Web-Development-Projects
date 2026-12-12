@@ -1,15 +1,32 @@
 import { Router } from 'express';
-import { paymentController } from './payment.controller.js';
-import { authenticate } from '../../middlewares/auth.middleware.js';
-import { validate } from '../../middlewares/validate.middleware.js';
-import { createOrderSchema, verifyPaymentSchema } from './payment.schema.js';
+import { authenticate } from '../../middlewares/auth.middleware';
+import * as paymentService from './payment.service';
 
 const router = Router();
 
-router.post('/create-order', authenticate, validate(createOrderSchema), paymentController.createOrder);
-router.post('/verify', authenticate, validate(verifyPaymentSchema), paymentController.verifyPayment);
+router.post('/create-order', authenticate, async (req, res, next) => {
+  try {
+    const data = await paymentService.createPaymentOrder(req.user!.id, req.body.bookingId);
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
 
-// Public endpoint authenticated via HMAC-SHA256 x-razorpay-signature
-router.post('/webhook', paymentController.handleWebhook);
+router.post('/verify', authenticate, async (req, res, next) => {
+  try {
+    const booking = await paymentService.verifyAndConfirmPayment({
+      userId: req.user!.id,
+      bookingId: req.body.bookingId,
+      razorpayOrderId: req.body.razorpayOrderId,
+      razorpayPaymentId: req.body.razorpayPaymentId,
+      razorpaySignature: req.body.razorpaySignature,
+    });
+    res.status(200).json({ success: true, data: { booking } });
+  } catch (err) {
+    next(err);
+  }
+});
 
-export { router as paymentRoutes };
+export const paymentRoutes = router;
+export default router;
