@@ -41,3 +41,23 @@ export const seatLockRateLimiter = rateLimit({
     },
   },
 });
+
+// Strict auth limiter: max 15 login/signup attempts per 15 minutes per IP to mitigate brute-force attacks
+export const authRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  store: new RedisStore({
+    prefix: 'rl:auth:',
+    sendCommand: (command: string, ...args: string[]) =>
+      redis.call(command, ...args) as Promise<any>,
+  }),
+  message: {
+    success: false,
+    error: {
+      code: 'AUTH_RATE_LIMIT_EXCEEDED',
+      message: 'Too many authentication attempts. Please wait 15 minutes and try again.',
+    },
+  },
+});

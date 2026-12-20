@@ -1,14 +1,20 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
-import { prisma } from '../../config/prisma';
-import { redis } from '../../config/redis';
-import { env } from '../../config/env';
-import { AppError } from '../../utils/AppError';
-import type { SignupInput, LoginInput } from './auth.schema';
+import { prisma } from '../../config/prisma.js';
+import { redis } from '../../config/redis.js';
+import { env } from '../../config/env.js';
+import { AppError } from '../../utils/AppError.js';
+import type { SignupInput, LoginInput } from './auth.schema.js';
 
 const ACCESS_TOKEN_TTL_SEC = 15 * 60; // 15 minutes
 const REFRESH_TOKEN_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
+
+const buildRefreshSessionKey = (userId: string, jti: string): string =>
+  `refresh:${userId}:${jti}`;
+
+const buildUserSessionsSetKey = (userId: string): string =>
+  `refresh:user:${userId}`;
 
 interface AccessTokenPayload {
   sub: string;
@@ -38,8 +44,14 @@ export class AuthService {
       { expiresIn: REFRESH_TOKEN_TTL_SEC }
     );
 
-    // Store active refresh token ID in Redis for single-use rotation & instant revocation
-    await redis.set(`refresh:${userId}:${jti}`, '1', 'EX', REFRESH_TOKEN_TTL_SEC);
+    // Store active refresh token ID and index it in the user's Redis SET (avoids blocking KEYS scans)
+    const sessionKey = buildRefreshSessionKey(userId, jti);
+    const userSessionsKey = buildUserSessionsSetKey(userId);
+    const pipeline = redis.pipeline();
+    pipeline.set(sessionKey, '1', 'EX', REFRESH_TOKEN_TTL_SEC);
+    pipeline.sadd(userSessionsKey, jti);
+    pipeline.expire(userSessionsKey, REFRESH_TOKEN_TTL_SEC);
+    await pipeline.exec();
 
     return { accessToken, refreshToken };
   }
@@ -117,15 +129,21 @@ export class AuthService {
       throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Malformed refresh token.');
     }
 
-    const redisKey = `refresh:${decoded.sub}:${decoded.jti}`;
-    const exists = await redis.get(redisKey);
+    const redisKey = buildRefreshSessionKey(decoded.sub, decoded.jti);
+    const userSessionsKey = buildUserSessionsSetKey(decoded.sub);
+
+    // Atomically consume the one-time refresh token (returns 1 if present, 0 if already used/revoked)
+    const consumed = await redis.del(redisKey);
 
     // REUSE DETECTION: Valid signature, but jti was already rotated -> potential token theft!
-    if (!exists) {
-      const allSessionKeys = await redis.keys(`refresh:${decoded.sub}:*`);
-      if (allSessionKeys.length > 0) {
-        await redis.del(...allSessionKeys);
-      }
+    if (consumed === 0) {
+      const activeJtis = await redis.smembers(userSessionsKey);
+      const keysToDelete = [
+        userSessionsKey,
+        ...activeJtis.map((activeJti) => buildRefreshSessionKey(decoded.sub, activeJti)),
+      ];
+      await redis.del(...keysToDelete);
+
       throw new AppError(
         401,
         'TOKEN_REUSE_DETECTED',
@@ -133,8 +151,7 @@ export class AuthService {
       );
     }
 
-    // Invalidate the old refresh token immediately (one-time use)
-    await redis.del(redisKey);
+    await redis.srem(userSessionsKey, decoded.jti);
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.sub },
@@ -156,7 +173,10 @@ export class AuthService {
         algorithms: ['HS256'],
       }) as RefreshTokenPayload;
       if (decoded.sub && decoded.jti) {
-        await redis.del(`refresh:${decoded.sub}:${decoded.jti}`);
+        const pipeline = redis.pipeline();
+        pipeline.del(buildRefreshSessionKey(decoded.sub, decoded.jti));
+        pipeline.srem(buildUserSessionsSetKey(decoded.sub), decoded.jti);
+        await pipeline.exec();
       }
     } catch {
       // Ignore expired/invalid tokens during logout

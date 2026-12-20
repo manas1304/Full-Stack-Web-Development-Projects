@@ -27,6 +27,9 @@ declare global {
 export const createApp = () => {
   const app = express();
 
+  // Trust reverse proxy headers (e.g., Render/Railway/Nginx) so rate-limiters use real client IPs
+  app.set("trust proxy", env.TRUST_PROXY);
+
   // 1. Attach unique X-Request-Id to every incoming request
   app.use((req, res, next) => {
     const requestId =

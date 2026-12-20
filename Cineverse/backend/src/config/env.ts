@@ -9,13 +9,11 @@ const envSchema = z.object({
   REDIS_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32),
   JWT_EXPIRES_IN: z.string().default('7d'),
+  JWT_REFRESH_SECRET: z.string().min(32),
+  TRUST_PROXY: z.coerce.number().int().min(0).default(1),
   RAZORPAY_KEY_ID: z.string().min(1),
   RAZORPAY_KEY_SECRET: z.string().min(1),
   RAZORPAY_WEBHOOK_SECRET: z.string().min(1),
-  JWT_REFRESH_SECRET: z
-  .string()
-  .min(16)
-  .default('cineverse_refresh_secret_key_change_in_prod_2026'),
 });
 
 const parsed = envSchema.safeParse(process.env);
