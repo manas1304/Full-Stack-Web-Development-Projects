@@ -5,7 +5,7 @@ import type { CreateOrderInput, VerifyPaymentInput } from './payment.schema.js';
 export const paymentController = {
   async createOrder(req: Request, res: Response): Promise<void> {
     const { bookingId } = req.body as CreateOrderInput;
-    const orderData = await paymentService.createOrder(req.user!.id, bookingId);
+    const orderData = await paymentService.createPaymentOrder(req.user!.id, bookingId);
 
     res.status(200).json({
       success: true,
@@ -14,14 +14,14 @@ export const paymentController = {
   },
 
   async verifyPayment(req: Request, res: Response): Promise<void> {
-    const result = await paymentService.verifyClientPayment(
+    const booking = await paymentService.verifyAndConfirmPayment(
       req.user!.id,
       req.body as VerifyPaymentInput
     );
 
     res.status(200).json({
       success: true,
-      data: result,
+      data: { booking },
     });
   },
 
@@ -36,7 +36,7 @@ export const paymentController = {
       req.body
     );
 
-    // Always return 200 OK for valid/duplicate webhooks so Razorpay stops retrying
+    // Return 200 OK for valid/duplicate webhooks so Razorpay stops retrying
     res.status(200).json({
       success: true,
       data: result,

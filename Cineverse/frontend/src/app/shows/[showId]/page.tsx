@@ -23,10 +23,34 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { apiFetch, ApiError, formatINR } from "@/lib/api";
+import {
+  loadRazorpayCheckout,
+  type RazorpayCheckoutOptions,
+  type RazorpayFailureResponse,
+  type RazorpaySuccessResponse,
+} from "@/lib/razorpay";
+import {
+  PaymentErrorModal,
+  type PaymentErrorInfo,
+} from "@/components/PaymentErrorModal";
 import { useAuth } from "@/context/AuthContext";
 import type { ShowSeatMapData, SeatItem, Booking } from "@/types/cineverse";
 
 const MAX_SEATS_PER_BOOKING = 6;
+const EXPIRED_HOLD_ERROR_CODES = new Set([
+  "BOOKING_EXPIRED",
+  "BOOKING_CANCELLED",
+  "INVALID_BOOKING_STATE",
+  "SEAT_STATE_CONFLICT",
+]);
+
+interface CreatePaymentOrderResponse {
+  keyId: string;
+  razorpayOrderId: string;
+  amountPaise: number;
+  currency: string;
+  bookingId: string;
+}
 
 function ShowSeatMapContent() {
   const params = useParams<{ showId: string }>();
@@ -44,6 +68,7 @@ function ShowSeatMapContent() {
   const [paying, setPaying] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState<PaymentErrorInfo | null>(null);
 
   const fetchSeatMap = useCallback(
     async (silent = false) => {
@@ -249,54 +274,38 @@ function ShowSeatMapContent() {
     }
   };
 
-  // Helper inside frontend/src/app/shows/[showId]/page.tsx (or src/lib/razorpay.ts)
-  function loadRazorpayCheckout(): Promise<boolean> {
-    return new Promise((resolve) => {
-      if (typeof window !== "undefined" && (window as any).Razorpay) {
-        return resolve(true);
-      }
-      const script = document.createElement("script");
-      script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
-      document.body.appendChild(script);
-    });
-  }
-
   const handlePayment = async () => {
     if (!activeBooking || paying) return;
     setPaying(true);
+    setPaymentError(null);
+    setError(null);
+
+    const isHoldActive = () =>
+      new Date(activeBooking.expiresAt).getTime() > Date.now();
 
     try {
       // 1. Load Razorpay Checkout SDK script
       const sdkLoaded = await loadRazorpayCheckout();
-      if (!sdkLoaded) {
+      if (!sdkLoaded || !window.Razorpay) {
         throw new Error(
           "Failed to load Razorpay Checkout SDK. Check your internet connection.",
         );
       }
 
-      // 2. Ask backend to create a real Razorpay Order
-      const orderRes = await apiFetch<{
-        success: boolean;
-        data: {
-          keyId: string;
-          razorpayOrderId: string;
-          amountPaise: number;
-          currency: string;
-          bookingId: string;
-        };
-      }>("/payments/create-order", {
-        method: "POST",
-        body: JSON.stringify({ bookingId: activeBooking.id }),
-      });
+      // 2. Ask backend to create (or reuse) a Razorpay Order for this active hold
+      const orderData = await apiFetch<CreatePaymentOrderResponse>(
+        "/payments/create-order",
+        {
+          method: "POST",
+          body: JSON.stringify({ bookingId: activeBooking.id }),
+        },
+      );
 
-      const orderData = (orderRes as any).data ?? orderRes;
       const { keyId, razorpayOrderId, amountPaise, currency, bookingId } =
         orderData;
 
-      // 3. Open the Razorpay Test Payment Popup (shows Success / Failure test screen)
-      const options = {
+      // 3. Open Razorpay Checkout Popup
+      const options: RazorpayCheckoutOptions = {
         key: keyId,
         amount: amountPaise,
         currency,
@@ -310,13 +319,9 @@ function ShowSeatMapContent() {
         theme: {
           color: "#4F46E5",
         },
-        handler: async (response: {
-          razorpay_order_id: string;
-          razorpay_payment_id: string;
-          razorpay_signature: string;
-        }) => {
+        handler: async (response: RazorpaySuccessResponse) => {
           try {
-            await apiFetch("/payments/verify", {
+            await apiFetch<{ booking: Booking }>("/payments/verify", {
               method: "POST",
               body: JSON.stringify({
                 bookingId,
@@ -327,8 +332,27 @@ function ShowSeatMapContent() {
             });
 
             router.push(`/bookings?confirmed=${bookingId}`);
-          } catch (verifyErr: any) {
-            alert(verifyErr?.message || "Payment verification failed.");
+          } catch (verifyErr: unknown) {
+            const isApiErr = verifyErr instanceof ApiError;
+            const errorCode = isApiErr ? verifyErr.code : "VERIFICATION_FAILED";
+            const holdExpired = isApiErr && EXPIRED_HOLD_ERROR_CODES.has(verifyErr.code);
+
+            if (holdExpired) {
+              setActiveBooking(null);
+              await fetchSeatMap(true);
+            }
+
+            setPaymentError({
+              title: holdExpired
+                ? "Seat Hold No Longer Active"
+                : "Payment Verification Failed",
+              message:
+                verifyErr instanceof Error
+                  ? verifyErr.message
+                  : "We could not verify your payment. Please try again.",
+              code: errorCode,
+              holdStillActive: !holdExpired && isHoldActive(),
+            });
             setPaying(false);
           }
         },
@@ -340,17 +364,43 @@ function ShowSeatMapContent() {
         },
       };
 
-      const rzp = new (window as any).Razorpay(options);
-      rzp.on("payment.failed", (failureRes: any) => {
-        alert(
-          failureRes?.error?.description ||
-            "Payment failed. Your seats are still held—try again.",
-        );
+      const rzp = new window.Razorpay(options);
+      rzp.on("payment.failed", (failureRes: RazorpayFailureResponse) => {
+        const description =
+          failureRes.error?.description ||
+          "Your payment could not be completed by Razorpay.";
+        const reason = failureRes.error?.reason || failureRes.error?.step;
+        const code = failureRes.error?.code || "PAYMENT_FAILED";
+
+        setPaymentError({
+          title: "Payment Failed",
+          message: description,
+          code,
+          reason,
+          holdStillActive: isHoldActive(),
+        });
         setPaying(false);
       });
       rzp.open();
-    } catch (err: any) {
-      alert(err?.message || "Unable to start payment.");
+    } catch (err: unknown) {
+      const isApiErr = err instanceof ApiError;
+      const errorCode = isApiErr ? err.code : "PAYMENT_INIT_ERROR";
+      const holdExpired = isApiErr && EXPIRED_HOLD_ERROR_CODES.has(err.code);
+
+      if (holdExpired) {
+        setActiveBooking(null);
+        await fetchSeatMap(true);
+      }
+
+      setPaymentError({
+        title: holdExpired ? "Seat Hold Expired" : "Unable to Start Payment",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Something went wrong while starting checkout.",
+        code: errorCode,
+        holdStillActive: !holdExpired && isHoldActive(),
+      });
       setPaying(false);
     }
   };
@@ -701,6 +751,18 @@ function ShowSeatMapContent() {
           )}
         </div>
       </div>
+
+      <PaymentErrorModal
+        error={paymentError}
+        onClose={() => {
+          setPaymentError(null);
+          fetchSeatMap(true);
+        }}
+        onRetry={() => {
+          setPaymentError(null);
+          handlePayment();
+        }}
+      />
     </div>
   );
 }
