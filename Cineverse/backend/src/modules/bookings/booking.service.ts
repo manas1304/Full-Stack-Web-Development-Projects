@@ -8,6 +8,8 @@ import {
 } from '../../workers/expiration.queue.js';
 
 export const SEAT_HOLD_TTL_SECONDS = 600; // 10 minutes
+// [ADDED] Maximum active held (unpaid) seats allowed per user on a single show
+export const MAX_HELD_SEATS_PER_SHOW = 6;
 
 const buildSeatLockKey = (showId: string, seatId: string): string =>
   `lock:show:${showId}:seat:${seatId}`;
@@ -29,6 +31,29 @@ export const bookingService = {
 
     if (new Date(show.startTime) <= new Date()) {
       throw new AppError(400, 'SHOW_ALREADY_STARTED', 'Cannot book seats for a show that has already started.');
+    }
+
+    // [ADDED] Fast pre-check before touching Redis: count active unpaid seats already held by this user for this show
+    const preCheckHeldCount = await prisma.bookingItem.count({
+      where: {
+        booking: {
+          userId,
+          showId,
+          status: 'PENDING',
+          expiresAt: { gt: new Date() },
+        },
+      },
+    });
+
+    if (preCheckHeldCount + seatIds.length > MAX_HELD_SEATS_PER_SHOW) {
+      const remainingAllowed = Math.max(0, MAX_HELD_SEATS_PER_SHOW - preCheckHeldCount);
+      throw new AppError(
+        400,
+        'HOLD_LIMIT_EXCEEDED',
+        remainingAllowed === 0
+          ? `You already have ${preCheckHeldCount} seats on hold for this show. Please complete payment or release your existing hold first.`
+          : `You already have ${preCheckHeldCount} seats on hold for this show. You can only lock ${remainingAllowed} more seat(s).`
+      );
     }
 
     // LAYER 1: Fast atomic Redis lock (SET key val NX EX 600)
@@ -54,6 +79,36 @@ export const bookingService = {
       const expiresAt = new Date(Date.now() + SEAT_HOLD_TTL_SECONDS * 1000);
 
       const booking = await prisma.$transaction(async (tx) => {
+        // [ADDED] Serialize concurrent lock requests from the same user so two tabs clicking at 0ms cannot bypass the 6-seat cap
+        await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "User"
+          WHERE id = ${userId}
+          FOR UPDATE
+        `;
+
+        // [ADDED] Authoritative inside-transaction count after acquiring the user lock
+        const activeHeldCount = await tx.bookingItem.count({
+          where: {
+            booking: {
+              userId,
+              showId,
+              status: 'PENDING',
+              expiresAt: { gt: new Date() },
+            },
+          },
+        });
+
+        if (activeHeldCount + seatIds.length > MAX_HELD_SEATS_PER_SHOW) {
+          const remainingAllowed = Math.max(0, MAX_HELD_SEATS_PER_SHOW - activeHeldCount);
+          throw new AppError(
+            400,
+            'HOLD_LIMIT_EXCEEDED',
+            remainingAllowed === 0
+              ? `You already have ${activeHeldCount} seats on hold for this show. Please complete payment or release your existing hold first.`
+              : `You already have ${activeHeldCount} seats on hold for this show. You can only lock ${remainingAllowed} more seat(s).`
+          );
+        }
+
         const lockedSeats = await tx.$queryRaw<
           Array<{
             id: string;
